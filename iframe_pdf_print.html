@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="">
+  <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  </head>
+
+  <body>
+    <button onclick="handlePrint()">打印</button>
+  </body>
+  <script>
+    function doPrint(val){
+        var iframe = document.querySelector("#" + val)
+        // 处理兼容行问题
+        if (iframe && iframe.attachEvent) {
+            iframe.attachEvent('onload', () => {
+                console.log("-------------------------------fffffff-----------------------------");
+                var ordonnance = document.getElementById(val).contentWindow || document.getElementById(val).contentDocument;
+                ordonnance.print();
+                return false;
+            })
+        } else if (iframe) {
+            iframe.onload = () => {
+                console.log("-------------------------------ttttttt-----------------------------");
+                var ordonnance = document.getElementById(val).contentWindow || document.getElementById(val).contentDocument;
+                ordonnance.print();
+                
+                return false;
+            }
+
+        }
+    }
+
+    function handlePrint(){
+      var ifr = document.createElement("iframe");
+      var date = new Date().getTime();
+      console.log("== demo ==1")
+      ifr.style.frameborder = "no";
+      ifr.style.display = "none";
+      ifr.style.pageBreakBefore = "always";
+      ifr.style.cssText = 'width:0;height:0;position:absolute;visibility:hidden;border:0';
+      ifr.setAttribute("id", "printPdf" + date);
+      ifr.setAttribute("name", "printPdf" + date);
+      ifr.src = "./test_pdf.pdf";
+      // ifr.src = "https://deison.cn/files/website.pdf"
+      document.body.appendChild(ifr);
+      console.log("== demo2 ==1")
+      doPrint("printPdf" + date);
+      window.URL.revokeObjectURL(ifr.src); // 释放URL 对象
+    }
+  </script>
+</html>
