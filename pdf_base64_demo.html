@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Base64 Data URL 复现 Demo</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f5f5; padding: 20px; }
+        h1 { font-size: 18px; margin-bottom: 16px; color: #333; }
+        .info { background: #fff3cd; border: 1px solid #ffc107; padding: 12px; border-radius: 6px; margin-bottom: 16px; font-size: 13px; color: #856404; }
+        .btn-group { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+        button { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; color: #fff; }
+        .btn-iframe { background: #1890ff; }
+        .btn-embed { background: #52c41a; }
+        .btn-object { background: #722ed1; }
+        .btn-window { background: #fa541c; }
+        .btn-blob { background: #13c2c2; }
+        button:hover { opacity: 0.85; }
+        #pdf-container { width: 100%; height: 600px; border: 2px dashed #d9d9d9; border-radius: 6px; background: #fff; display: flex; align-items: center; justify-content: center; color: #999; }
+        #pdf-container iframe, #pdf-container embed, #pdf-container object { width: 100%; height: 100%; border: none; }
+        .log { margin-top: 16px; background: #1e1e1e; color: #d4d4d4; padding: 12px; border-radius: 6px; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; max-height: 200px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+    </style>
+</head>
+<body>
+    <h1>PDF Base64 Data URL 复现 Demo — 模拟中粮 PMS showPdf 行为</h1>
+    <div class="info">
+        此 Demo 生成一个真实的 PDF 文件（base64 编码），然后通过不同方式嵌入页面。<br>
+        用于复现 xweb 中 <code>data:application/pdf;base64,...</code> 白屏问题。<br>
+        Data URL 总长度约 <strong>5000+ 字节</strong>（超过 xweb ShouldInterceptRequest 4096 限制）。
+    </div>
+
+    <div class="btn-group">
+        <button class="btn-iframe" onclick="loadViaIframe()">方式1: iframe src (PMS 实际方式)</button>
+        <button class="btn-embed" onclick="loadViaEmbed()">方式2: embed src</button>
+        <button class="btn-object" onclick="loadViaObject()">方式3: object data</button>
+        <button class="btn-window" onclick="loadViaWindowOpen()">方式4: window.open (新窗口)</button>
+        <button class="btn-blob" onclick="loadViaBlob()">方式5: Blob URL (对比)</button>
+    </div>
+
+    <div id="pdf-container">点击上方按钮加载 PDF</div>
+    <div class="log" id="log"></div>
+
+<script>
+// ============================================================
+// 生成一个真实的最小 PDF 文件（包含中文"测试PDF"文字）
+// 这个 PDF 是手工构造的合法 PDF 1.4 格式
+// ============================================================
+function generateMinimalPDF() {
+    // 一个合法的最小 PDF，显示 "Hello PDF - Test" 文字
+    const pdfContent = `%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]
+   /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+
+4 0 obj
+<< /Length 178 >>
+stream
+BT
+/F1 24 Tf
+100 700 Td
+(Hello PDF - Data URL Test) Tj
+0 -40 Td
+/F1 14 Tf
+(This PDF is embedded via data:application/pdf;base64) Tj
+0 -30 Td
+(If you see this, the PDF viewer is working correctly.) Tj
+0 -30 Td
+(Generated for xweb white-screen bug reproduction.) Tj
+ET
+endstream
+endobj
+
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000266 00000 n 
+0000000496 00000 n 
+
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+574
+%%EOF`;
+    return pdfContent;
+}
+
+// 将字符串转为 base64
+function strToBase64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let binary = '';
+    bytes.forEach(b => binary += String.fromCharCode(b));
+    return btoa(binary);
+}
+
+// 为了模拟真实场景（超过 4096），在 PDF 末尾填充注释使其变大
+function generateLargePDF() {
+    let pdf = generateMinimalPDF();
+    // 在 %%EOF 之前插入大量注释，使 base64 后超过 4096 字节
+    const padding = '\n% ' + 'X'.repeat(3000) + '\n% ' + 'Y'.repeat(3000) + '\n';
+    pdf = pdf.replace('%%EOF', padding + '%%EOF');
+    return pdf;
+}
+
+const pdfStr = generateLargePDF();
+const pdfBase64 = strToBase64(pdfStr);
+const dataUrl = 'data:application/pdf;base64,' + pdfBase64;
+
+function log(msg) {
+    const el = document.getElementById('log');
+    const time = new Date().toLocaleTimeString();
+    el.textContent += `[${time}] ${msg}\n`;
+    el.scrollTop = el.scrollHeight;
+}
+
+log(`PDF 原始大小: ${pdfStr.length} 字节`);
+log(`Base64 编码后: ${pdfBase64.length} 字节`);
+log(`Data URL 总长度: ${dataUrl.length} 字节 (xweb 限制: 4096)`);
+log(`超出限制: ${dataUrl.length > 4096 ? '是 (' + (dataUrl.length - 4096) + ' 字节)' : '否'}`);
+log('---');
+
+// 方式1: iframe（PMS 实际使用的方式）
+function loadViaIframe() {
+    const container = document.getElementById('pdf-container');
+    container.innerHTML = '';
+    const iframe = document.createElement('iframe');
+    iframe.src = dataUrl;
+    iframe.onload = () => log('iframe onload 触发');
+    iframe.onerror = (e) => log('iframe onerror: ' + e);
+    container.appendChild(iframe);
+    log('方式1: 通过 iframe src 加载 data:application/pdf;base64,... (模拟 PMS showPdf)');
+    log(`iframe.src 长度: ${dataUrl.length}`);
+}
+
+// 方式2: embed
+function loadViaEmbed() {
+    const container = document.getElementById('pdf-container');
+    container.innerHTML = '';
+    const embed = document.createElement('embed');
+    embed.type = 'application/pdf';
+    embed.src = dataUrl;
+    embed.style.width = '100%';
+    embed.style.height = '100%';
+    container.appendChild(embed);
+    log('方式2: 通过 embed src 加载');
+}
+
+// 方式3: object
+function loadViaObject() {
+    const container = document.getElementById('pdf-container');
+    container.innerHTML = '';
+    const obj = document.createElement('object');
+    obj.type = 'application/pdf';
+    obj.data = dataUrl;
+    obj.style.width = '100%';
+    obj.style.height = '100%';
+    obj.innerHTML = '<p>PDF 加载失败 - 浏览器不支持内嵌 PDF</p>';
+    container.appendChild(obj);
+    log('方式3: 通过 object data 加载');
+}
+
+// 方式4: window.open（模拟 popup）
+function loadViaWindowOpen() {
+    log('方式4: 通过 window.open 在新窗口打开 data URL');
+    log(`URL 长度: ${dataUrl.length}`);
+    window.open(dataUrl, '_blank');
+}
+
+// 方式5: Blob URL（对比方案，应该能正常工作）
+function loadViaBlob() {
+    const container = document.getElementById('pdf-container');
+    container.innerHTML = '';
+    
+    // 将 base64 转回二进制
+    const byteCharacters = atob(pdfBase64);
+    const byteNumbers = new Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], { type: 'application/pdf' });
+    const blobUrl = URL.createObjectURL(blob);
+    
+    const iframe = document.createElement('iframe');
+    iframe.src = blobUrl;
+    iframe.onload = () => log('Blob iframe onload 触发');
+    container.appendChild(iframe);
+    log(`方式5: Blob URL 加载 (URL 长度仅 ${blobUrl.length} 字节，不受 4096 限制)`);
+    log(`Blob URL: ${blobUrl}`);
+}
+</script>
+</body>
+</html>
