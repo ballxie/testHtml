@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CEF Drag & Drop API 诊断</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap');
+
+  :root {
+    --bg: #0d0f14;
+    --surface: #161920;
+    --border: #252830;
+    --border-active: #3d4250;
+    --text: #e2e4ea;
+    --text-dim: #6b7280;
+    --text-mono: #a8b4c8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --yellow: #f59e0b;
+    --blue: #3b82f6;
+    --accent: #6ee7b7;
+    --mono: 'JetBrains Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    min-height: 100vh;
+    padding: 24px;
+    line-height: 1.6;
+  }
+
+  header {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    margin-bottom: 28px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  header h1 {
+    font-family: var(--mono);
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.04em;
+  }
+
+  header .subtitle {
+    font-size: 12px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .grid-full { grid-column: 1 / -1; }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+
+  .card-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--text-dim);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .card-title::before {
+    content: '';
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--border-active);
+  }
+
+  /* ── Drop Zone ── */
+  #drop-zone {
+    border: 2px dashed var(--border-active);
+    border-radius: 8px;
+    padding: 40px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    position: relative;
+    background: transparent;
+  }
+
+  #drop-zone.drag-over {
+    border-color: var(--accent);
+    background: rgba(110, 231, 183, 0.05);
+    box-shadow: 0 0 0 1px var(--accent) inset;
+  }
+
+  #drop-zone.drag-over .drop-icon { transform: scale(1.15); }
+
+  .drop-icon {
+    font-size: 36px;
+    margin-bottom: 10px;
+    transition: transform 0.15s ease;
+    display: block;
+  }
+
+  .drop-label {
+    font-size: 13px;
+    color: var(--text-dim);
+  }
+
+  .drop-label strong { color: var(--text); }
+
+  /* ── Event Log ── */
+  #event-log {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    height: 220px;
+    overflow-y: auto;
+    padding: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.8;
+  }
+
+  #event-log::-webkit-scrollbar { width: 4px; }
+  #event-log::-webkit-scrollbar-track { background: transparent; }
+  #event-log::-webkit-scrollbar-thumb { background: var(--border-active); border-radius: 2px; }
+
+  .log-entry {
+    display: flex;
+    gap: 10px;
+    padding: 1px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.03);
+  }
+
+  .log-ts { color: var(--text-dim); min-width: 72px; }
+  .log-event { color: var(--blue); min-width: 100px; }
+  .log-detail { color: var(--text-mono); }
+  .log-ok .log-event { color: var(--green); }
+  .log-warn .log-event { color: var(--yellow); }
+  .log-err .log-event { color: var(--red); }
+
+  .log-empty {
+    color: var(--text-dim);
+    font-style: italic;
+    padding: 4px 0;
+  }
+
+  /* ── API Check Table ── */
+  .check-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .check-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    background: #0a0c10;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+
+  .check-badge {
+    width: 56px;
+    text-align: center;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    flex-shrink: 0;
+  }
+
+  .badge-ok   { background: rgba(34,197,94,0.15);  color: var(--green); }
+  .badge-fail { background: rgba(239,68,68,0.15);  color: var(--red); }
+  .badge-warn { background: rgba(245,158,11,0.15); color: var(--yellow); }
+  .badge-na   { background: rgba(107,114,128,0.15);color: var(--text-dim); }
+
+  .check-name { color: var(--text-mono); flex: 1; }
+  .check-val  { color: var(--text-dim); font-size: 10px; }
+
+  /* ── File Results ── */
+  #file-results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+
+  .file-card {
+    background: #0a0c10;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 8px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .file-name { color: var(--accent); font-weight: 600; word-break: break-all; }
+  .file-meta { color: var(--text-dim); display: flex; gap: 16px; flex-wrap: wrap; }
+  .file-meta span { display: flex; gap: 4px; }
+  .file-meta b   { color: var(--text-mono); }
+
+  /* ── Summary Banner ── */
+  #summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 12px;
+    border: 1px solid var(--border);
+    background: #0a0c10;
+    transition: all 0.3s;
+  }
+
+  #summary.pass { border-color: var(--green); color: var(--green); }
+  #summary.fail { border-color: var(--red);   color: var(--red); }
+  #summary.warn { border-color: var(--yellow);color: var(--yellow); }
+
+  #summary .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+  }
+
+  /* ── DataTransfer Detail ── */
+  #dt-detail {
+    background: #0a0c10;
+    border-radius: 5px;
+    padding: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    min-height: 60px;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  /* ── Buttons ── */
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+
+  button {
+    background: var(--border);
+    border: 1px solid var(--border-active);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+
+  button:hover { background: var(--border-active); }
+
+  /* ── File Input Fallback ── */
+  #file-input-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-dim);
+    cursor: pointer;
+    padding: 4px 10px;
+    border: 1px solid var(--border-active);
+    border-radius: 4px;
+    font-family: var(--mono);
+    transition: color 0.12s, border-color 0.12s;
+  }
+  #file-input-label:hover { color: var(--text); border-color: var(--accent); }
+  #file-input { display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⬡ CEF Drag &amp; Drop 诊断</h1>
+  <span class="subtitle">Linux · Chromium Embedded Framework · API Compatibility Test</span>
+</header>
+
+<div class="grid">
+
+  <!-- Drop Zone -->
+  <div class="card grid-full">
+    <div class="card-title">拖拽测试区域</div>
+    <div id="drop-zone">
+      <span class="drop-icon">⤓</span>
+      <div class="drop-label"><strong>将文件拖入此区域</strong>（支持多文件）</div>
+      <div class="drop-label" style="margin-top:6px;font-size:11px;">或</div>
+      <div class="btn-row" style="justify-content:center;margin-top:10px;">
+        <label id="file-input-label">
+          <input type="file" id="file-input" multiple>
+          📁 点击选择文件（对照测试）
+        </label>
+      </div>
+    </div>
+
+    <!-- Summary -->
+    <div id="summary" style="margin-top:12px;">
+      <div class="dot"></div>
+      <span id="summary-text">等待拖拽操作...</span>
+    </div>
+  </div>
+
+  <!-- API Checks -->
+  <div class="card">
+    <div class="card-title">API 可用性检测</div>
+    <div class="check-list" id="api-checks"></div>
+  </div>
+
+  <!-- DataTransfer Detail -->
+  <div class="card">
+    <div class="card-title">DataTransfer 对象详情</div>
+    <div id="dt-detail">尚未触发拖拽事件。</div>
+  </div>
+
+  <!-- File Results -->
+  <div class="card">
+    <div class="card-title">已识别文件</div>
+    <div id="file-results"><div class="log-empty">等待文件...</div></div>
+  </div>
+
+  <!-- Event Log -->
+  <div class="card">
+    <div class="card-title">事件流日志</div>
+    <div id="event-log"><div class="log-empty">等待事件...</div></div>
+    <div class="btn-row">
+      <button id="clear-log">清空日志</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Utilities ────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const fmt = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : `${(n/1048576).toFixed(2)} MB`;
+const ts  = () => { const d = new Date(); return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}.${String(d.getMilliseconds()).padStart(3,'0')}`; };
+
+// ── API Static Checks ─────────────────────────────────────────────
+const CHECKS = [
+  { key: 'ondragover',      label: 'ondragover',            test: () => 'ondragover' in document.createElement('div') },
+  { key: 'ondrop',          label: 'ondrop',                test: () => 'ondrop' in document.createElement('div') },
+  { key: 'DataTransfer',    label: 'DataTransfer',          test: () => typeof DataTransfer !== 'undefined' },
+  { key: 'dt-files',        label: 'DataTransfer.files',    test: () => { try { return 'files' in new DataTransfer(); } catch(e){ return null; } } },
+  { key: 'dt-items',        label: 'DataTransfer.items',    test: () => { try { return 'items' in new DataTransfer(); } catch(e){ return null; } } },
+  { key: 'dt-types',        label: 'DataTransfer.types',    test: () => { try { return 'types' in new DataTransfer(); } catch(e){ return null; } } },
+  { key: 'FileReader',      label: 'FileReader',            test: () => typeof FileReader !== 'undefined' },
+  { key: 'FileReader-ra',   label: 'FileReader.readAsDataURL', test: () => typeof FileReader !== 'undefined' && typeof new FileReader().readAsDataURL === 'function' },
+  { key: 'File',            label: 'File',                  test: () => typeof File !== 'undefined' },
+  { key: 'FileList',        label: 'FileList',              test: () => typeof FileList !== 'undefined' },
+  { key: 'input-file',      label: '<input type=file>',     test: () => { const i=document.createElement('input'); i.type='file'; return i.type==='file'; } },
+];
+
+function renderChecks() {
+  const el = $('api-checks');
+  el.innerHTML = '';
+  let pass=0, fail=0;
+  CHECKS.forEach(c => {
+    let result;
+    try { result = c.test(); } catch(e) { result = false; }
+    const ok = result === true;
+    const na = result === null;
+    const badge = na ? ['badge-na','N/A'] : ok ? ['badge-ok','PASS'] : ['badge-fail','FAIL'];
+    ok && pass++; (!ok && !na) && fail++;
+    el.innerHTML += `
+      <div class="check-item">
+        <span class="check-badge ${badge[0]}">${badge[1]}</span>
+        <span class="check-name">${c.label}</span>
+        <span class="check-val">${result === null ? '构造异常' : String(result)}</span>
+      </div>`;
+  });
+  return { pass, fail };
+}
+
+// ── Event Log ─────────────────────────────────────────────────────
+function addLog(eventName, detail='', type='') {
+  const el = $('event-log');
+  const empty = el.querySelector('.log-empty');
+  if (empty) empty.remove();
+  const row = document.createElement('div');
+  row.className = `log-entry${type ? ' log-'+type : ''}`;
+  row.innerHTML = `<span class="log-ts">${ts()}</span><span class="log-event">${eventName}</span><span class="log-detail">${detail}</span>`;
+  el.appendChild(row);
+  el.scrollTop = el.scrollHeight;
+}
+
+// ── DataTransfer Inspector ────────────────────────────────────────
+function inspectDT(dt, phase) {
+  if (!dt) { $('dt-detail').textContent = `[${phase}] DataTransfer 为 null`; return; }
+  const lines = [`[${phase}]`];
+  try { lines.push(`dropEffect   : ${dt.dropEffect}`); } catch(e) { lines.push(`dropEffect   : ERROR ${e.message}`); }
+  try { lines.push(`effectAllowed: ${dt.effectAllowed}`); } catch(e) { lines.push(`effectAllowed: ERROR ${e.message}`); }
+  try { lines.push(`types        : [${[...dt.types].join(', ')}]`); } catch(e) { lines.push(`types        : ERROR ${e.message}`); }
+  try { lines.push(`files.length : ${dt.files.length}`); } catch(e) { lines.push(`files.length : ERROR ${e.message}`); }
+  try {
+    if (dt.items) {
+      lines.push(`items.length : ${dt.items.length}`);
+      [...dt.items].forEach((item, i) => {
+        lines.push(`  item[${i}]: kind=${item.kind} type=${item.type}`);
+      });
+    } else { lines.push(`items        : undefined`); }
+  } catch(e) { lines.push(`items        : ERROR ${e.message}`); }
+  $('dt-detail').textContent = lines.join('\n');
+}
+
+// ── File Display ──────────────────────────────────────────────────
+function showFiles(files, source='drag') {
+  const el = $('file-results');
+  el.innerHTML = '';
+  if (!files || files.length === 0) {
+    el.innerHTML = '<div class="log-empty">未获取到文件</div>';
+    updateSummary('fail', `drop 事件触发，但 files.length = 0`);
+    return;
+  }
+  [...files].forEach(f => {
+    el.innerHTML += `
+      <div class="file-card">
+        <div class="file-name">📄 ${f.name}</div>
+        <div class="file-meta">
+          <span><b>大小</b> ${fmt(f.size)}</span>
+          <span><b>类型</b> ${f.type || '(unknown)'}</span>
+          <span><b>来源</b> ${source}</span>
+          <span><b>lastModified</b> ${f.lastModified ? new Date(f.lastModified).toLocaleString() : 'N/A'}</span>
+        </div>
+      </div>`;
+  });
+  updateSummary('pass', `✓ 成功获取 ${files.length} 个文件（via ${source}）`);
+}
+
+// ── Summary ────────────────────────────────────────────────────────
+function updateSummary(state, msg) {
+  const s = $('summary');
+  s.className = state;
+  $('summary-text').textContent = msg;
+}
+
+// ── Drop Zone Events ───────────────────────────────────────────────
+const zone = $('drop-zone');
+
+zone.addEventListener('dragenter', e => {
+  e.preventDefault(); e.stopPropagation();
+  zone.classList.add('drag-over');
+  addLog('dragenter', `relatedTarget: ${e.relatedTarget?.tagName || 'null'}`);
+  inspectDT(e.dataTransfer, 'dragenter');
+});
+
+zone.addEventListener('dragover', e => {
+  e.preventDefault(); e.stopPropagation();
+  e.dataTransfer && (e.dataTransfer.dropEffect = 'copy');
+  addLog('dragover', `buttons:${e.buttons} x:${e.clientX} y:${e.clientY}`);
+});
+
+zone.addEventListener('dragleave', e => {
+  e.preventDefault(); e.stopPropagation();
+  if (!zone.contains(e.relatedTarget)) {
+    zone.classList.remove('drag-over');
+    addLog('dragleave', `left zone`, 'warn');
+  }
+});
+
+zone.addEventListener('drop', e => {
+  e.preventDefault(); e.stopPropagation();
+  zone.classList.remove('drag-over');
+  const dt = e.dataTransfer;
+  addLog('drop', `dataTransfer: ${dt ? 'OK' : 'NULL'}`, dt ? 'ok' : 'err');
+  inspectDT(dt, 'drop');
+
+  if (!dt) {
+    updateSummary('fail', '✗ drop 事件中 dataTransfer 为 null — CEF 拖拽支持异常');
+    addLog('ERROR', 'dataTransfer is null', 'err');
+    return;
+  }
+
+  // Attempt 1: dt.files
+  let files = null;
+  try {
+    files = dt.files;
+    addLog('dt.files', `length=${files.length}`, files.length > 0 ? 'ok' : 'warn');
+  } catch(e) {
+    addLog('dt.files', `EXCEPTION: ${e.message}`, 'err');
+  }
+
+  // Attempt 2: dt.items fallback
+  if ((!files || files.length === 0) && dt.items) {
+    try {
+      const itemFiles = [];
+      [...dt.items].forEach((item, i) => {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          f && itemFiles.push(f);
+          addLog(`dt.items[${i}]`, `kind=${item.kind} type=${item.type} getAsFile=${f ? f.name : 'NULL'}`, f ? 'ok' : 'warn');
+        }
+      });
+      if (itemFiles.length > 0) files = itemFiles;
+    } catch(e) {
+      addLog('dt.items', `EXCEPTION: ${e.message}`, 'err');
+    }
+  }
+
+  showFiles(files, 'drag & drop');
+});
+
+// ── File Input (对照组) ────────────────────────────────────────────
+$('file-input').addEventListener('change', e => {
+  const files = e.target.files;
+  addLog('input[file]', `length=${files ? files.length : 0}`, files?.length > 0 ? 'ok' : 'warn');
+  showFiles(files, 'input[type=file]');
+});
+
+// ── Global drag events (detect if events reach body) ───────────────
+['dragenter','dragover','dragleave','drop'].forEach(name => {
+  document.body.addEventListener(name, e => {
+    if (!zone.contains(e.target) && e.target !== zone) {
+      addLog(`[body] ${name}`, `target: ${e.target.tagName}`, 'warn');
+    }
+  }, true);
+});
+
+// ── Clear Log ──────────────────────────────────────────────────────
+$('clear-log').addEventListener('click', () => {
+  $('event-log').innerHTML = '<div class="log-empty">日志已清空</div>';
+});
+
+// ── Init ──────────────────────────────────────────────────────────
+const { pass, fail } = renderChecks();
+if (fail > 0) {
+  updateSummary('fail', `静态检测: ${pass} 通过 / ${fail} 失败 — 部分 API 不可用`);
+} else {
+  updateSummary('warn', `静态检测通过 (${pass}/${CHECKS.length}) — 请拖入文件以验证运行时行为`);
+}
+</script>
+</body>
+</html>
